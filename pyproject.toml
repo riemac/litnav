@@ -1,0 +1,25 @@
+[project]
+name = "litnav"
+version = "0.1.0"
+description = "Fast, composable scholarly metadata and citation navigation CLI"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = ["httpx[http2]>=0.27,<1"]
+
+[project.scripts]
+litnav = "litnav.cli:main"
+
+[dependency-groups]
+dev = ["pytest>=8,<9", "ruff>=0.11"]
+
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
