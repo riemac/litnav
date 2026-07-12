@@ -1,10 +1,11 @@
 from __future__ import annotations
 
+import asyncio
 import json
 
 from litnav.cache import Cache
-from litnav.cli import EXIT_OK, build_parser, main
-from litnav.models import Work
+from litnav.cli import EXIT_OK, _resolve_many, build_parser, main
+from litnav.models import Identifier, Work
 
 
 def test_every_command_group_exposes_help():
@@ -76,3 +77,31 @@ def test_cache_stats_are_compact_json(tmp_path, capsys):
     assert status == EXIT_OK
     assert json.loads(output) == {"downloads": 0, "result_sets": 0, "works": 0}
     assert ": " not in output
+
+
+def test_batch_resolution_runs_uncached_identifiers_concurrently(tmp_path):
+    active = 0
+    peak = 0
+
+    class FakeManager:
+        async def resolve(self, identifier):
+            nonlocal active, peak
+            active += 1
+            peak = max(peak, active)
+            await asyncio.sleep(0.01)
+            active -= 1
+            return [Work(title=f"Work {identifier.value}", doi=identifier.value)], []
+
+    async def run():
+        with Cache(tmp_path / "litnav.sqlite") as cache:
+            return await _resolve_many(
+                cache,
+                FakeManager(),
+                [Identifier("doi", "10.1000/one"), Identifier("doi", "10.1000/two")],
+                refresh=False,
+            )
+
+    works, errors = asyncio.run(run())
+    assert errors == []
+    assert len(works) == 2
+    assert peak == 2

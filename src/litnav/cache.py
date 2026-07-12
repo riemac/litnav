@@ -158,7 +158,28 @@ class Cache:
             "SELECT * FROM works WHERE title_norm = ? ORDER BY id", (work.title_norm,)
         ).fetchall()
         for row in rows:
-            if not row["year"] or not work.year or abs(int(row["year"]) - work.year) <= 1:
+            existing = self._row_to_work(row)
+            if any(
+                left and right and left != right
+                for left, right in (
+                    (existing.doi, work.doi),
+                    (existing.arxiv_id, work.arxiv_id),
+                    (existing.openalex_id, work.openalex_id),
+                    (existing.s2_id, work.s2_id),
+                )
+            ):
+                continue
+            if existing.year == work.year:
+                return row
+            if existing.year and work.year and abs(existing.year - work.year) > 1:
+                continue
+            existing_surnames = {
+                author.casefold().split()[-1] for author in existing.authors if author.split()
+            }
+            incoming_surnames = {
+                author.casefold().split()[-1] for author in work.authors if author.split()
+            }
+            if existing_surnames and incoming_surnames and existing_surnames & incoming_surnames:
                 return row
         return None
 

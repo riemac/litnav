@@ -45,8 +45,8 @@ def test_identifier_parsing_and_cross_provider_merge():
 
 def test_global_cache_reconciles_identifiers_and_result_sets(tmp_path):
     path = tmp_path / "cache" / "litnav.sqlite"
-    first = Work(title="Cache Work", year=2025, arxiv_id="2501.12345")
-    second = Work(title="Cache Work", year=2026, doi="10.1000/cache")
+    first = Work(title="Cache Work", authors=("Ada Researcher",), year=2025, arxiv_id="2501.12345")
+    second = Work(title="Cache Work", authors=("Ada Researcher",), year=2026, doi="10.1000/cache")
 
     with Cache(path) as cache:
         cache.put_result_set("search:key", "search", [first, second])

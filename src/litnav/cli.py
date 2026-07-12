@@ -230,6 +230,48 @@ async def _resolve_one(
     return (cached[1] if cached else works[0]), errors
 
 
+async def _resolve_many(
+    cache: Cache,
+    manager: BackendManager,
+    identifiers: list[Identifier],
+    *,
+    refresh: bool,
+) -> tuple[list[Work], list[str]]:
+    """Resolve uncached identifiers concurrently, then serialize cache writes."""
+
+    resolved: dict[str, Work] = {}
+    pending: dict[str, asyncio.Task[tuple[list[Work], list[str]]]] = {}
+    async with asyncio.TaskGroup() as group:
+        for identifier in identifiers:
+            cached = cache.get_work(identifier)
+            if cached and not refresh:
+                resolved[identifier.canonical] = cached[1]
+                continue
+            pending[identifier.canonical] = group.create_task(manager.resolve(identifier))
+
+    errors: list[str] = []
+    for identifier in identifiers:
+        task = pending.get(identifier.canonical)
+        if task is None:
+            continue
+        works, item_errors = task.result()
+        errors.extend(item_errors)
+        if not works:
+            continue
+        cache.upsert_many(works)
+        cached = cache.get_work(identifier)
+        resolved[identifier.canonical] = cached[1] if cached else works[0]
+
+    ordered: list[Work] = []
+    seen: set[str] = set()
+    for identifier in identifiers:
+        work = resolved.get(identifier.canonical)
+        if work and work.identifier not in seen:
+            ordered.append(work)
+            seen.add(work.identifier)
+    return ordered, errors
+
+
 async def _paper_search(args: argparse.Namespace, cache: Cache) -> int:
     """Run cache-first concurrent provider search and deterministic reconciliation."""
 
@@ -256,14 +298,8 @@ async def _paper_show(args: argparse.Namespace, cache: Cache) -> int:
     """Resolve a batch of identifiers while retaining successful peers."""
 
     identifiers = _read_identifiers(args)
-    works: list[Work] = []
-    errors: list[str] = []
     async with BackendManager() as manager:
-        for identifier in identifiers:
-            work, item_errors = await _resolve_one(cache, manager, identifier, refresh=args.refresh)
-            if work and work.identifier not in {item.identifier for item in works}:
-                works.append(work)
-            errors.extend(item_errors)
+        works, errors = await _resolve_many(cache, manager, identifiers, refresh=args.refresh)
     _emit_works(works, args)
     return _remote_status(works, errors)
 
@@ -299,23 +335,37 @@ async def _graph(args: argparse.Namespace, cache: Cache) -> int:
         if args.graph_command == "expand"
         else [args.graph_command]
     )
-    works: list[Work] = []
+    neighbors_by_direction: dict[str, list[Work]] = {}
+    pending: dict[str, asyncio.Task[tuple[list[Work], list[str]]]] = {}
     errors: list[str] = []
     async with BackendManager() as manager:
-        for direction in directions:
+        async with asyncio.TaskGroup() as group:
+            for direction in directions:
+                key = _cache_key("graph", identifier.canonical, direction, limit)
+                cached = (
+                    None if args.refresh else cache.get_result_set(key, ttl_hours=CACHE_TTL_HOURS)
+                )
+                if cached is not None:
+                    neighbors_by_direction[direction] = cached
+                    continue
+                pending[direction] = group.create_task(manager.graph(identifier, direction, limit))
+        for direction, task in pending.items():
+            neighbors, item_errors = task.result()
             key = _cache_key("graph", identifier.canonical, direction, limit)
-            cached = None if args.refresh else cache.get_result_set(key, ttl_hours=CACHE_TTL_HOURS)
-            if cached is None:
-                neighbors, item_errors = await manager.graph(identifier, direction, limit)
-                cache.put_result_set(key, f"graph-{direction}", neighbors)
-                errors.extend(item_errors)
-            else:
-                neighbors = cached
-            for work in neighbors:
-                if work.identifier not in {item.identifier for item in works}:
-                    works.append(work)
-                    if len(works) == limit:
-                        break
+            cache.put_result_set(key, f"graph-{direction}", neighbors)
+            neighbors_by_direction[direction] = neighbors
+            errors.extend(item_errors)
+
+    works: list[Work] = []
+    seen: set[str] = set()
+    for direction in directions:
+        for work in neighbors_by_direction.get(direction, []):
+            if work.identifier in seen:
+                continue
+            works.append(work)
+            seen.add(work.identifier)
+            if len(works) == limit:
+                break
     _emit_works(works[:limit], args)
     return _remote_status(works, errors)
 
@@ -351,14 +401,8 @@ async def _export_bibtex(args: argparse.Namespace, cache: Cache) -> int:
     """Resolve explicit identifiers and render only their selected BibTeX entries."""
 
     identifiers = _read_identifiers(args)
-    works: list[Work] = []
-    errors: list[str] = []
     async with BackendManager() as manager:
-        for identifier in identifiers:
-            work, item_errors = await _resolve_one(cache, manager, identifier, refresh=False)
-            if work and work.identifier not in {item.identifier for item in works}:
-                works.append(work)
-            errors.extend(item_errors)
+        works, errors = await _resolve_many(cache, manager, identifiers, refresh=False)
     if not works:
         return _remote_status([], errors)
     content = bibtex(works)
