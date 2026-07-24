@@ -60,3 +60,28 @@ def test_global_cache_reconciles_identifiers_and_result_sets(tmp_path):
         assert resolved is not None
         assert resolved[1].arxiv_id == "2501.12345"
         assert cache.stats()["works"] == 1
+
+
+def test_cache_refresh_prefers_incoming_pdf_url(tmp_path):
+    with Cache(tmp_path / "litnav.sqlite") as cache:
+        cache.upsert_work(
+            Work(
+                title="Refreshable PDF",
+                doi="10.1000/refresh",
+                arxiv_id="2501.00002",
+                pdf_url="https://doi.org/10.1000/refresh",
+            )
+        )
+        cache.upsert_work(
+            Work(
+                title="Refreshable PDF",
+                doi="10.1000/refresh",
+                arxiv_id="2501.00002",
+                pdf_url="https://arxiv.org/pdf/2501.00002.pdf",
+            ),
+            prefer_incoming=True,
+        )
+        cached = cache.get_work(Identifier("arxiv", "2501.00002"))
+
+    assert cached is not None
+    assert cached[1].pdf_url == "https://arxiv.org/pdf/2501.00002.pdf"

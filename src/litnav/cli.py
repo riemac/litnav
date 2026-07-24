@@ -110,6 +110,7 @@ def build_parser() -> argparse.ArgumentParser:
     fetch = pdf_commands.add_parser("fetch", help="stream one paper PDF to disk")
     _identifier_input(fetch, plural=False)
     fetch.add_argument("--output", type=Path)
+    fetch.add_argument("--refresh", action="store_true")
     fetch.add_argument("--force", action="store_true")
     fetch.add_argument("--max-bytes", type=int, default=100 * 1024 * 1024)
     fetch.add_argument("--json", action="store_true")
@@ -225,7 +226,7 @@ async def _resolve_one(
     works, errors = await manager.resolve(identifier)
     if not works:
         return None, errors
-    cache.upsert_many(works)
+    cache.upsert_many(works, prefer_incoming=refresh)
     cached = cache.get_work(identifier)
     return (cached[1] if cached else works[0]), errors
 
@@ -258,7 +259,7 @@ async def _resolve_many(
         errors.extend(item_errors)
         if not works:
             continue
-        cache.upsert_many(works)
+        cache.upsert_many(works, prefer_incoming=refresh)
         cached = cache.get_work(identifier)
         resolved[identifier.canonical] = cached[1] if cached else works[0]
 
@@ -375,12 +376,18 @@ async def _pdf_fetch(args: argparse.Namespace, cache: Cache, cache_root: Path) -
 
     identifier = parse_identifier(args.identifier)
     async with BackendManager() as manager:
-        work, errors = await _resolve_one(cache, manager, identifier, refresh=False)
+        work, errors = await _resolve_one(cache, manager, identifier, refresh=args.refresh)
     if not work:
         return _remote_status([], errors)
     work_id = cache.upsert_work(work)
     destination = destination_for(work, args.output, cache_root)
-    payload = await download_pdf(work, destination, force=args.force, max_bytes=args.max_bytes)
+    payload = await download_pdf(
+        work,
+        destination,
+        identifier=identifier,
+        force=args.force,
+        max_bytes=args.max_bytes,
+    )
     cache.record_download(
         work_id,
         url=str(payload["url"]),

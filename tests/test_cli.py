@@ -27,6 +27,14 @@ def test_every_command_group_exposes_help():
             raise AssertionError(f"help did not exit for {argv}")
 
 
+def test_pdf_fetch_accepts_refresh():
+    args = build_parser().parse_args(
+        ["pdf", "fetch", "arxiv:2302.10433", "--refresh", "--json"]
+    )
+
+    assert args.refresh is True
+
+
 def test_cached_show_jsonl_and_bibtex_pipeline(tmp_path, capsys):
     cache_root = tmp_path / "cache"
     with Cache(cache_root / "litnav.sqlite") as cache:

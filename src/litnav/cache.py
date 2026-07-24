@@ -183,12 +183,16 @@ class Cache:
                 return row
         return None
 
-    def upsert_work(self, work: Work) -> int:
+    def upsert_work(self, work: Work, *, prefer_incoming: bool = False) -> int:
         """Merge one normalized work and return its stable local integer ID."""
 
         with self.transaction() as conn:
             row = self._matching_row(work)
-            merged = self._row_to_work(row).merge(work) if row else work
+            if row:
+                existing = self._row_to_work(row)
+                merged = work.merge(existing) if prefer_incoming else existing.merge(work)
+            else:
+                merged = work
             values = (
                 merged.title,
                 merged.title_norm,
@@ -225,10 +229,12 @@ class Cache:
             )
             return int(cursor.lastrowid)
 
-    def upsert_many(self, works: Sequence[Work]) -> list[int]:
+    def upsert_many(
+        self, works: Sequence[Work], *, prefer_incoming: bool = False
+    ) -> list[int]:
         """Store a deterministic ordered sequence of reconciled works."""
 
-        return [self.upsert_work(work) for work in works]
+        return [self.upsert_work(work, prefer_incoming=prefer_incoming) for work in works]
 
     def get_work(self, identifier: Identifier) -> tuple[int, Work] | None:
         """Resolve one external identifier from local cache without network I/O."""

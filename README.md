@@ -42,3 +42,9 @@ export CROSSREF_MAILTO="researcher@example.edu"
 
 Litnav does not scrape Google Scholar. Its cache defaults to
 `${XDG_CACHE_HOME:-~/.cache}/litnav/`.
+
+## PDF networking
+
+PDF downloads honor the standard `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, and `NO_PROXY` environment variables. Transparent TUN routing requires no Litnav configuration. Downloads remain HTTPS-only: when a publisher redirects through an HTTP URL, Litnav tries the HTTPS-equivalent target without making a plaintext request, then falls back to another known PDF source. HTTP/2 transport failures automatically retry over HTTP/1.1.
+
+Candidate order follows the supplied identifier. An `arxiv:` request prefers the canonical arXiv PDF; DOI, OpenAlex, and Semantic Scholar requests prefer their resolved publisher or open-access URL and use arXiv as a fallback when available. Use `litnav pdf fetch <identifier> --refresh` to replace stale cached metadata before downloading.
